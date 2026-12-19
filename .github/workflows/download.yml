@@ -46,13 +46,15 @@ jobs:
           mkdir -p out
           REQ=$(printf '%s' "$REQ" | tr -cd 'A-Za-z0-9_-' | cut -c1-32)
           OUT="out/${REQ}-%(title).60s.%(ext)s"
+          # عميل tv_embedded بيعدّي حاجز «سجّل دخول» اللي بيقابل رانرات GitHub كتير.
+          ARGS=(--extractor-args "youtube:player_client=tv_embedded,web_safari,android" --retries 3 --fragment-retries 3 --socket-timeout 20)
           if [ "$MODE" = "video" ]; then
-            yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
+            yt-dlp --no-playlist --restrict-filenames -o "$OUT" "${ARGS[@]}" \
               -f "b[ext=mp4][filesize<1900M]/b[filesize<1900M]/bv*[ext=mp4]+ba/b" \
               --no-part "$URL"
           else
             # صوت زي ما هو من غير تحويل (m4a) — مش محتاج ffmpeg.
-            yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
+            yt-dlp --no-playlist --restrict-filenames -o "$OUT" "${ARGS[@]}" \
               -f "ba[ext=m4a][filesize<1900M]/ba[filesize<1900M]/ba/b" --no-part "$URL"
           fi
           ls -l out
