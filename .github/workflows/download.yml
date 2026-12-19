@@ -17,22 +17,32 @@ on:
         description: "معرّف الطلب (البوت بيحطه)"
         required: false
         default: "req"
+      runner:
+        description: "ubuntu-latest أو macos-latest أو windows-latest"
+        required: false
+        default: "ubuntu-latest"
 
 permissions:
   contents: write
 
 jobs:
   download:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install yt-dlp
         run: |
           set -euo pipefail
-          sudo curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-          sudo chmod +x /usr/local/bin/yt-dlp
-          yt-dlp --version
+          case "$RUNNER_OS" in
+            macOS) ASSET=yt-dlp_macos; BIN=./yt-dlp-bin ;;
+            Windows) ASSET=yt-dlp.exe; BIN=./yt-dlp-bin.exe ;;
+            *) ASSET=yt-dlp; BIN=./yt-dlp-bin ;;
+          esac
+          curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$ASSET" -o "$BIN"
+          chmod +x "$BIN" || true
+          echo "YTDLP=$BIN" >> "$GITHUB_ENV"
+          "$BIN" --version
 
       - name: Download
         env:
@@ -63,7 +73,7 @@ jobs:
             else
               FMT="ba[ext=m4a][filesize<1900M]/ba[filesize<1900M]/ba/b"
             fi
-            if yt-dlp --no-playlist --restrict-filenames -o "$OUT" --no-part \
+            if "$YTDLP" --no-playlist --restrict-filenames -o "$OUT" --no-part \
                  --extractor-args "youtube:player_client=${CLIENTS[$i]}" \
                  --user-agent "${UAS[$i]}" --retries 2 --fragment-retries 2 --socket-timeout 20 \
                  -f "$FMT" "$URL"; then
