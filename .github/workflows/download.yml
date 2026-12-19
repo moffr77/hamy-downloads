@@ -2,6 +2,7 @@ name: download
 
 # سيرفر تنزيل مجاني: بياخد لينك، ينزّله بـyt-dlp على رانر GitHub،
 # ويرفع الملف على release "downloads" باسم يبدأ بـreq عشان البوت يلاقيه.
+# ٥ محاولات لكل طلب، وكل محاولة بعميل يوتيوب وuser-agent مختلفين.
 on:
   workflow_dispatch:
     inputs:
@@ -32,9 +33,6 @@ jobs:
           sudo curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
           sudo chmod +x /usr/local/bin/yt-dlp
           yt-dlp --version
-          # ffmpeg مش مضمون على الرانر؛ بنجيبه لو قدرنا، والتنزيل نفسه مش محتاجه.
-          (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) >/dev/null 2>&1 || echo "no ffmpeg"
-          (ffmpeg -version | head -1) || true
 
       - name: Download
         env:
@@ -42,25 +40,49 @@ jobs:
           MODE: ${{ inputs.mode }}
           REQ: ${{ inputs.req }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p out
           REQ=$(printf '%s' "$REQ" | tr -cd 'A-Za-z0-9_-' | cut -c1-32)
           OUT="out/${REQ}-%(title).60s.%(ext)s"
-          # عميل tv_embedded بيعدّي حاجز «سجّل دخول» اللي بيقابل رانرات GitHub كتير.
-          ARGS=(--extractor-args "youtube:player_client=tv_embedded,web_safari,android" --retries 3 --fragment-retries 3 --socket-timeout 20)
-          if [ "$MODE" = "video" ]; then
-            yt-dlp --no-playlist --restrict-filenames -o "$OUT" "${ARGS[@]}" \
-              -f "b[ext=mp4][filesize<1900M]/b[filesize<1900M]/bv*[ext=mp4]+ba/b" \
-              --no-part "$URL"
-          else
-            # صوت زي ما هو من غير تحويل (m4a) — مش محتاج ffmpeg.
-            yt-dlp --no-playlist --restrict-filenames -o "$OUT" "${ARGS[@]}" \
-              -f "ba[ext=m4a][filesize<1900M]/ba[filesize<1900M]/ba/b" --no-part "$URL"
+
+          CLIENTS=(android web_safari ios tv mweb)
+          UAS=(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0 Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36"
+          )
+
+          ok=0
+          for i in 0 1 2 3 4; do
+            rm -rf out && mkdir -p out
+            echo "::notice::attempt $((i+1))/5 client=${CLIENTS[$i]}"
+            if [ "$MODE" = "video" ]; then
+              FMT="b[ext=mp4][filesize<1900M]/b[filesize<1900M]/bv*[ext=mp4]+ba/b"
+            else
+              FMT="ba[ext=m4a][filesize<1900M]/ba[filesize<1900M]/ba/b"
+            fi
+            if yt-dlp --no-playlist --restrict-filenames -o "$OUT" --no-part \
+                 --extractor-args "youtube:player_client=${CLIENTS[$i]}" \
+                 --user-agent "${UAS[$i]}" --retries 2 --fragment-retries 2 --socket-timeout 20 \
+                 -f "$FMT" "$URL"; then
+              ok=1
+              break
+            fi
+            echo "::warning::attempt $((i+1)) failed"
+            sleep 4
+          done
+
+          if [ "$ok" != "1" ]; then
+            echo "::error::DOWNLOAD_FAILED after 5 attempts"
+            exit 1
           fi
           ls -l out
           F=$(ls out/* | head -1)
           echo "FILE=$F" >> "$GITHUB_ENV"
           echo "SIZE=$(stat -c%s "$F")" >> "$GITHUB_ENV"
+          echo "ATTEMPT=$((i+1))" >> "$GITHUB_ENV"
 
       - name: Publish on the downloads release
         env:
@@ -68,9 +90,9 @@ jobs:
         run: |
           set -euo pipefail
           NAME=$(basename "$FILE")
-          if gh release view downloads --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then :; else
+          if ! gh release view downloads --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create downloads --repo "$GITHUB_REPOSITORY" --title "Cyborg downloads" --notes "ملفات نزّلها Cyborg — بتتمسح بعد ٧ أيام."
           fi
           gh release upload downloads "$FILE" --repo "$GITHUB_REPOSITORY" --clobber
-          echo "UPLOADED=$NAME SIZE=$SIZE"
+          echo "UPLOADED=$NAME SIZE=$SIZE ATTEMPT=$ATTEMPT"
           echo "https://github.com/${GITHUB_REPOSITORY}/releases/download/downloads/${NAME}"
