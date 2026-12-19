@@ -1,0 +1,70 @@
+name: download
+
+# سيرفر تنزيل مجاني: بياخد لينك، ينزّله بـyt-dlp على رانر GitHub،
+# ويرفع الملف على release "downloads" باسم يبدأ بـreq عشان البوت يلاقيه.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "اللينك"
+        required: true
+      mode:
+        description: "audio أو video"
+        required: false
+        default: "audio"
+      req:
+        description: "معرّف الطلب (البوت بيحطه)"
+        required: false
+        default: "req"
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yt-dlp
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet -U yt-dlp
+          yt-dlp --version
+          ffmpeg -version | head -1
+
+      - name: Download
+        env:
+          URL: ${{ inputs.url }}
+          MODE: ${{ inputs.mode }}
+          REQ: ${{ inputs.req }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          REQ=$(printf '%s' "$REQ" | tr -cd 'A-Za-z0-9_-' | cut -c1-32)
+          OUT="out/${REQ}-%(title).60s.%(ext)s"
+          if [ "$MODE" = "video" ]; then
+            yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
+              -f "bv*[ext=mp4][filesize<1900M]+ba[filesize<1900M]/b[filesize<1900M]" \
+              --merge-output-format mp4 --no-part "$URL"
+          else
+            yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
+              -f "ba[filesize<1900M]/ba/b" -x --audio-format mp3 --audio-quality 5 --no-part "$URL"
+          fi
+          ls -l out
+          F=$(ls out/* | head -1)
+          echo "FILE=$F" >> "$GITHUB_ENV"
+          echo "SIZE=$(stat -c%s "$F")" >> "$GITHUB_ENV"
+
+      - name: Publish on the downloads release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NAME=$(basename "$FILE")
+          if gh release view downloads --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then :; else
+            gh release create downloads --repo "$GITHUB_REPOSITORY" --title "Cyborg downloads" --notes "ملفات نزّلها Cyborg — بتتمسح بعد ٧ أيام."
+          fi
+          gh release upload downloads "$FILE" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "UPLOADED=$NAME SIZE=$SIZE"
+          echo "https://github.com/${GITHUB_REPOSITORY}/releases/download/downloads/${NAME}"
