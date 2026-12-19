@@ -32,7 +32,9 @@ jobs:
           sudo curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
           sudo chmod +x /usr/local/bin/yt-dlp
           yt-dlp --version
-          ffmpeg -version | head -1
+          # ffmpeg مش مضمون على الرانر؛ بنجيبه لو قدرنا، والتنزيل نفسه مش محتاجه.
+          (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) >/dev/null 2>&1 || echo "no ffmpeg"
+          (ffmpeg -version | head -1) || true
 
       - name: Download
         env:
@@ -46,11 +48,12 @@ jobs:
           OUT="out/${REQ}-%(title).60s.%(ext)s"
           if [ "$MODE" = "video" ]; then
             yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
-              -f "bv*[ext=mp4][filesize<1900M]+ba[filesize<1900M]/b[filesize<1900M]" \
-              --merge-output-format mp4 --no-part "$URL"
+              -f "b[ext=mp4][filesize<1900M]/b[filesize<1900M]/bv*[ext=mp4]+ba/b" \
+              --no-part "$URL"
           else
+            # صوت زي ما هو من غير تحويل (m4a) — مش محتاج ffmpeg.
             yt-dlp --no-playlist --restrict-filenames -o "$OUT" \
-              -f "ba[filesize<1900M]/ba/b" -x --audio-format mp3 --audio-quality 5 --no-part "$URL"
+              -f "ba[ext=m4a][filesize<1900M]/ba[filesize<1900M]/ba/b" --no-part "$URL"
           fi
           ls -l out
           F=$(ls out/* | head -1)
